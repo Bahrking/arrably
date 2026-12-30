@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Arrably</title>
+<meta name="claude:search" content="A dark mobile prototype of a video translation and dubbing app in Arabic and English. Pick a video, edit timed subtitles, hear device voices and export SRT or VTT. AI translation is simulated and labeled as demo.">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&family=Tajawal:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0e0f13;--card:#191a22;--line:#2c2e3d;--p:#6d3fd1;--b:#2979ff;--t:#f1effa;--m:#9d9ab3}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--t);font:15px/1.7 Cairo,sans-serif;max-width:480px;margin:auto;padding:env(safe-area-inset-top) 14px calc(90px + env(safe-area-inset-bottom))}
+h1{font-size:22px;margin:14px 0}h3{font-size:15px;margin:14px 0 6px}
+.c{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin:10px 0}
+button,select,input,textarea{font:inherit;color:var(--t);background:#232430;border:1px solid var(--line);border-radius:12px;padding:8px 12px;max-width:100%}
+input[type=color]{width:56px;height:40px;padding:3px}
+textarea,select,.w{width:100%;margin:4px 0}
+button{cursor:pointer}:focus-visible{outline:2px solid var(--b)}
+.go{background:linear-gradient(120deg,var(--p),var(--b));border:0;font-weight:700}
+.on{border-color:var(--b);background:#242a52}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.r{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+small{color:var(--m)}
+nav{position:fixed;bottom:0;left:0;right:0;max-width:480px;margin:auto;display:flex;background:#15161dee;backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;background:none;border:0;font-size:12px}nav .on{background:#242a52}
+#stage{position:relative;border-radius:18px;overflow:hidden;background:#000;direction:ltr}
+#stage video{width:100%;max-height:50vh;display:block}
+#sub{position:absolute;left:6%;right:6%;text-align:center;pointer-events:none;font-weight:700}
+#sub span{padding:2px 10px;border-radius:8px;white-space:pre-line}
+.bar{height:8px;background:var(--line);border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--p),var(--b));transition:width .5s}
+#toast{position:fixed;top:12px;left:12px;right:12px;max-width:450px;margin:auto;background:var(--p);padding:10px;border-radius:12px;text-align:center;display:none;z-index:9}
+.logo{width:110px;height:110px;margin:28vh auto 16px;border-radius:32px;background:linear-gradient(135deg,var(--p),var(--b));display:grid;place-items:center;font-size:44px}
+</style>
+</head>
+<body>
+<main id="app"></main><nav id="nav"></nav><div id="toast" role="status"></div>
+<input type="file" id="vf" accept="video/*" hidden><input type="file" id="sf" accept=".srt,.vtt" hidden>
+<script>
+const S={page:'splash',lang:'ar',file:null,cues:[],demo:false,prog:0,dub:false,step:'',
+o:{src:'auto',dst:'ar',dialect:'msa',voice:'female',rate:1,pitch:1,orig:40,vol:100,music:true,speakers:false,mode:'both',q:'720p',api:'',font:'Cairo',size:18,color:'#ffffff',pos:8,bg:60,dual:false},projects:[]};
+const $=s=>document.querySelector(s),L=(a,e)=>S.lang=='ar'?a:e;
+const V=document.createElement('video');V.controls=true;V.playsInline=true;
+const stage=document.createElement('div');stage.id='stage';stage.append(V);stage.insertAdjacentHTML('beforeend','<div id="sub"></div>');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t.x);t.x=setTimeout(()=>t.style.display='none',3000)}
+function go(p){speechSynthesis?.cancel();V.pause();S.page=p;render();scrollTo(0,0)}
+const btn=(label,act,cls='')=>`<button class="${cls}" onclick="${act}">${label}</button>`;
+const nb=(a,e,p,cls='')=>btn(L(a,e),`go('${p}')`,cls);
+const h=(a,e)=>`<h1>${L(a,e)}</h1>`;
+const pick=(key,list,next)=>list.map(([v,a,e])=>btn(L(a,e),`set('${key}','${v}')`,'w '+(S.o[key]==v?'on':''))).join('')+(next?nb('التالي','Next',next,'go w'):'');
+const sel=(k,list)=>`<select onchange="set('${k}',this.value)">${list.map(([v,a,e])=>`<option value="${v}" ${S.o[k]==v?'selected':''}>${L(a,e||a)}</option>`).join('')}</select>`;
+const range=(k,a,e,min,max,st=1)=>`<label>${L(a,e)}: <b>${S.o[k]}</b><input class="w" type="range" min="${min}" max="${max}" step="${st}" value="${S.o[k]}" oninput="S.o['${k}']=+this.value;this.previousElementSibling.textContent=this.value;draw()"></label>`;
+const check=(k,a,e)=>`<label class="r"><span>${L(a,e)}</span><input type="checkbox" ${S.o[k]?'checked':''} onchange="set('${k}',this.checked)"></label>`;
+function set(k,v){S.o[k]=v;render()}
+const langs=[['auto','اكتشاف تلقائي','Auto detect'],['en','الإنجليزية','English'],['fr','الفرنسية','French'],['tr','التركية','Turkish'],['es','الإسبانية','Spanish']];
+const dialects=[['msa','الفصحى','Standard'],['eg','المصرية','Egyptian'],['gulf','الخليجية','Gulf'],['lev','الشامية','Levantine'],['ma','المغربية','Moroccan']];
+const voices=[['female','صوت نسائي','Female'],['male','صوت رجالي','Male']];
+const need=()=>S.file?'':`<div class="c">${L('اختر فيديو أولًا','Choose a video first')} ${nb('اختيار','Choose','pick','go')}</div>`;
+const demoTag=()=>S.demo?`<div class="c">⚠️ ${L('ترجمة تجريبية للمعاينة، وليست من فيديوك','Demo captions, not from your video')}</div>`:'';
+const list=()=>S.projects.length?S.projects.map((p,i)=>`<div class="c r"><span>${esc(p.name)}<br><small>${(p.file.size/1048576).toFixed(1)} MB · ${p.cues.length&&!p.demo?L('مترجم','Translated'):L('غير مترجم','Not translated')}</small></span>${btn(L('فتح','Open'),`openP(${i})`)}${btn('✕',`delP(${i})`)}</div>`).join(''):`<div class="c"><small>${L('لا توجد مشاريع بعد. أضف فيديو لتبدأ.','No projects yet. Add a video.')}</small></div>`;
+
+const P={
+splash:()=>`<div class="logo">▶</div><h1 style="text-align:center">Arrably</h1>${nb('ابدأ','Start','home','go w')}`,
+home:()=>`<div class="r"><h1>▶ Arrably</h1>${btn(L('EN','عربي'),'toggle()')}</div>
+<button class="go w" style="padding:30px;font-size:19px" onclick="$('#vf').click()">＋ ${L('إضافة فيديو من الهاتف','Add a video')}</button>
+<div class="g">${nb('معاينة','Preview','preview')}${nb('بدء الترجمة','Start translation','settings')}</div>
+<div class="g"><div class="c">${L('التخزين بالجلسة','Session storage')}<br><b>${(S.projects.reduce((n,p)=>n+p.file.size,0)/1048576).toFixed(1)} MB</b></div><div class="c">${L('الاشتراك','Plan')}<br><b>${L('مجاني','Free')}</b></div></div>
+<h3>${L('آخر المشاريع','Recent projects')}</h3>${list()}`,
+pick:()=>h('اختيار الفيديو','Choose video')+`<button class="go w" onclick="$('#vf').click()">${L('فتح ملفات الهاتف','Open phone files')}</button>`,
+preview:()=>h('معاينة الفيديو','Preview')+need()+`<div id="slot"></div><p>${esc(S.file?.name||'')}</p>${nb('إعدادات الترجمة','Translation settings','settings','go w')}`,
+settings:()=>h('إعدادات الترجمة','Translation settings')+`<div class="c">${pick('mode',[['sub','ترجمة مكتوبة','Subtitles'],['dub','دبلجة صوتية','Dubbing'],['both','الاثنان معًا','Both']])}${check('speakers','تمييز المتحدثين (يحتاج خادمًا)','Detect speakers (server)')}${check('music','الحفاظ على الموسيقى (يحتاج خادمًا)','Keep music (server)')}</div>${nb('التالي','Next','lang','go w')}`,
+lang:()=>h('اللغات','Languages')+L('لغة الفيديو','Source')+sel('src',langs)+L('اللغة المستهدفة','Target')+sel('dst',[['ar','العربية','Arabic'],['en','الإنجليزية','English']])+nb('التالي','Next','dialect','go w'),
+dialect:()=>h('اللهجة العربية','Arabic dialect')+pick('dialect',dialects,'voice'),
+voice:()=>h('الصوت','Voice')+pick('voice',voices)+nb('بدء المعالجة','Process','process','go w')+`<button class="w" onclick="start()">${L('ترجمة الآن','Translate now')}</button>`,
+process:()=>h('معالجة الفيديو','Processing')+need()+`<div class="bar"><i style="width:${S.prog}%"></i></div><p>${S.step}</p><div class="c">${['استخراج الصوت','التعرف على الكلام ASR','ترجمة النص','إنشاء الصوت TTS','المزامنة','إنتاج الفيديو'].join(' ← ')}</div>${btn(L('بدء','Start'),'start()','go w')}${nb('فتح المشغل','Open player','player','w')}`,
+player:()=>h('المشغل','Player')+need()+demoTag()+`<div id="slot"></div><div class="c">${btn(S.dub?L('إيقاف الدبلجة','Dubbing off'):L('تشغيل الدبلجة بصوت الجهاز','Dub with device voice'),'S.dub=!S.dub;speechSynthesis?.cancel();render()','go w')}${range('orig','صوت الفيديو الأصلي','Original volume',0,100)}${range('vol','صوت الدبلجة','Dub volume',0,100)}</div><div class="g">${nb('تعديل النص','Edit text','editor')}${nb('التوقيت','Timing','timing')}${nb('الأصوات','Voices','voices')}${nb('تصدير','Export','export','go')}</div>`,
+editor:()=>h('محرر الترجمة','Subtitle editor')+demoTag()+`<div id="slot"></div><div class="c">${sel('font',[['Cairo','Cairo'],['Tajawal','Tajawal'],['serif','Serif']])}${range('size','الحجم','Size',12,36)}${range('pos','الارتفاع %','Position %',2,85)}${range('bg','تعتيم الخلفية %','Background %',0,100)}<label class="r">${L('اللون','Color')}<input type="color" value="${S.o.color}" onchange="set('color',this.value)"></label>${check('dual','عرض الأصلي والعربي معًا','Show both texts')}</div>
+<div class="g">${btn(L('＋ جملة','＋ Line'),'addCue()','go')}${btn(L('استيراد SRT','Import SRT'),"$('#sf').click()")}</div>`+S.cues.map((c,i)=>`<div class="c"><small>${i+1} · ${stamp(c.s)}</small><textarea placeholder="${L('النص الأصلي','Original')}" onchange="S.cues[${i}].o=this.value;draw()">${esc(c.o)}</textarea><textarea placeholder="${L('النص العربي','Arabic')}" onchange="S.cues[${i}].a=this.value;S.demo=false;draw()">${esc(c.a)}</textarea>${btn(L('حذف','Delete'),`S.cues.splice(${i},1);render()`)}</div>`).join(''),
+timing:()=>h('محرر التوقيت','Timing editor')+`<div id="slot"></div>`+(S.cues.map((c,i)=>`<div class="c"><p>${esc(c.a||c.o||'—')}</p><div class="g">${['s','e'].map(k=>`<label>${k=='s'?L('البداية','Start'):L('النهاية','End')}<input class="w" type="number" step="0.1" min="0" value="${c[k]}" onchange="time(${i},'${k}',+this.value)">${btn(L('الوقت الحالي','Use current'),`time(${i},'${k}',+V.currentTime.toFixed(1))`)}</label>`).join('')}</div></div>`).join('')||nb('أضف جملًا','Add lines','editor','w')),
+voices:()=>h('مكتبة الأصوات','Voice library')+range('rate','السرعة','Speed',.5,1.8,.1)+range('pitch','الدرجة','Pitch',.5,1.5,.1)+((speechSynthesis?.getVoices()||[]).filter(v=>v.lang.startsWith('ar')).map(v=>`<div class="c r"><span>${esc(v.name)}<br><small>${v.lang}</small></span>${btn(S.o.dev==v.name?'✓':L('اختيار','Select'),`S.o.dev='${v.name.replace(/['"\\]/g,'')}';say('مرحبًا، هذه معاينة الصوت');render()`)}</div>`).join('')||`<div class="c">${L('لا يوجد صوت عربي على جهازك. ثبّته من إعدادات النطق.','No Arabic voice installed on this device.')}</div>`),
+library:()=>h('مكتبة المشاريع','Library')+list(),
+export:()=>h('التصدير','Export')+need()+demoTag()+`<div class="g">${btn('SRT',"subs('srt')",'go')}${btn('VTT',"subs('vtt')",'go')}</div><div class="c">${sel('q',['480p','720p','1080p','4K'].map(q=>[q,q]))}${[['sub','فيديو بترجمة','Subtitled video'],['dub','فيديو مدبلج','Dubbed video'],['both','ترجمة ودبلجة','Both'],['audio','الصوت العربي فقط','Arabic audio']].map(([v,a,e])=>btn(L(a,e)+' 🔒',`render_('${v}')`,'w')).join('')}<small>${L('🔒 يحتاج خادم معالجة','🔒 Needs a processing server')}</small></div>`,
+app:()=>h('الإعدادات','Settings')+btn(L('Switch to English','التبديل إلى العربية'),'toggle()','w')+`<div class="c">${L('رابط خادم المعالجة (يعمل فقط عند استضافة التطبيق بنفسك)','Server URL (only works when self-hosted)')}<input class="w" dir="ltr" placeholder="https://api.example.com" value="${esc(S.o.api)}" onchange="S.o.api=this.value.trim().replace(/\\/$/,'')"></div>`+nb('الحساب والاشتراك','Account','account','w'),
+account:()=>h('الحساب والاشتراكات','Account')+`<div class="c"><b>${L('مجاني','Free')}</b><br><small>${L('المعاينة والتحرير وتصدير SRT/VTT','Preview, editing, SRT/VTT')}</small></div><div class="c"><b>Pro</b><br><small>${L('خطة تجريبية: الدفع وتسجيل الدخول يحتاجان خادمًا','Sample plan: payment and login need a server')}</small></div>`
+};
+function render(){
+ $('#app').innerHTML=P[S.page]();
+ const slot=$('#slot');if(slot&&S.file){slot.append(stage);draw()}
+ $('#nav').innerHTML=S.page=='splash'?'':[['home','الرئيسية','Home'],['library','المشاريع','Library'],['player','المشغل','Player'],['voices','الأصوات','Voices'],['app','الإعدادات','Settings']].map(([p,a,e])=>nb(a,e,p,S.page==p?'on':'')).join('');
+}
+function toggle(){S.lang=S.lang=='ar'?'en':'ar';document.documentElement.lang=S.lang;document.documentElement.dir=L('rtl','ltr');render()}
+function openP(i){const p=S.projects[i];S.file=p.file;S.cues=p.cues;S.demo=p.demo;V.src=p.url;go('preview')}
+function delP(i){const[p]=S.projects.splice(i,1);if(p.file==S.file){S.file=null;S.cues=[];V.removeAttribute('src')}URL.revokeObjectURL(p.url);render()}
+function save(){const p=S.projects.find(p=>p.file==S.file);if(p){p.cues=S.cues;p.demo=S.demo}}
+$('#vf').onchange=e=>{const f=e.target.files[0];if(!f)return;S.file=f;S.cues=[];S.demo=false;const url=URL.createObjectURL(f);V.src=url;S.projects.unshift({name:f.name,file:f,url,cues:S.cues,demo:false});e.target.value='';go('preview')};
+$('#sf').onchange=async e=>{const f=e.target.files[0];if(!f)return;const sec=t=>t.replace(',','.').split(':').reduce((n,x)=>n*60+ +x,0);
+ S.cues=(await f.text()).replace(/\r/g,'').split(/\n\n+/).map(b=>{const l=b.split('\n'),i=l.findIndex(x=>x.includes('-->'));if(i<0)return;const[s,en]=l[i].split('-->').map(x=>sec(x.trim().split(' ')[0]));return{s,e:en,o:'',a:l.slice(i+1).join('\n')}}).filter(Boolean);
+ S.demo=false;save();e.target.value='';render()};
+function addCue(){const s=+V.currentTime.toFixed(1);S.cues.push({s,e:s+2,o:'',a:''});save();render()}
+function time(i,k,v){const c=S.cues[i],n={...c,[k]:v};if(n.s<0||n.e<=n.s)toast(L('النهاية يجب أن تكون بعد البداية','End must be after start'));else c[k]=v;render()}
+let last=null;
+function draw(){const t=V.currentTime,c=S.cues.find(c=>t>=c.s&&t<c.e),o=S.o,el=stage.querySelector('#sub');
+ el.style.cssText=`bottom:${o.pos+8}%;font-family:${o.font};font-size:${o.size}px;color:${o.color}`;
+ el.innerHTML=c&&(c.a||c.o)?`<span dir="auto" style="background:rgba(0,0,0,${o.bg/100})">${esc((o.dual&&c.o?c.o+'\n':'')+c.a)}</span>`:'';
+ V.volume=S.dub?o.orig/100:1;
+ if(S.dub&&!V.paused&&c&&c!=last)say(c.a);last=c}
+V.ontimeupdate=draw;V.onpause=()=>speechSynthesis?.cancel();V.onseeking=()=>{last=null;speechSynthesis?.cancel()};
+function say(text){if(!window.speechSynthesis)return toast(L('النطق غير مدعوم','Speech not supported'));speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text),v=speechSynthesis.getVoices(),o=S.o;
+ u.voice=v.find(x=>x.name.replace(/['"\\]/g,'')==o.dev)||v.find(x=>x.lang.startsWith('ar'))||null;u.lang=u.voice?.lang||'ar-SA';u.rate=o.rate;u.pitch=o.pitch;u.volume=o.vol/100;speechSynthesis.speak(u)}
+function form(){const f=new FormData();f.append('video',S.file);f.append('options',JSON.stringify(S.o));f.append('cues',JSON.stringify(S.cues));return f}
+async function start(){if(!S.file)return go('pick');go('process');
+ if(S.o.api){S.step=L('جارٍ الرفع والمعالجة…','Uploading and processing…');S.prog=40;render();
+  try{const r=await fetch(S.o.api+'/process',{method:'POST',body:form()});if(!r.ok)throw Error(r.status);const d=await r.json();S.cues=d.cues;S.demo=false;S.prog=100;S.step=L('اكتملت','Done');save()}
+  catch(e){S.prog=0;S.step=L('فشل الاتصال بالخادم: ','Server error: ')+e.message}}
+ else{S.step=L('محاكاة تجريبية: لا يوجد محرك ذكاء اصطناعي مربوط','Simulation: no AI engine connected');
+  for(S.prog=0;S.prog<100;){await new Promise(r=>setTimeout(r,350));S.prog+=10;if(S.page!='process')return;render()}
+  if(!S.cues.length){S.cues=[{s:0,e:3,o:'Welcome to the video',a:'أهلًا بكم في الفيديو'},{s:3,e:6,o:'This is a sample line',a:'هذه جملة تجريبية'}];S.demo=true;save()}}
+ if(S.page=='process')render()}
+const stamp=(t,sep=',')=>new Date(t*1000).toISOString().slice(11,23).replace('.',sep);
+let DL=null;window.claude?.use?.('downloads').then(d=>DL=d);
+async function download(blob,name){if(!DL){const l=document.createElement('a');l.href=URL.createObjectURL(blob);l.download=name;l.click();return}try{await DL.save({filename:name,data:blob})}catch(e){toast(L('لم يتم الحفظ','Not saved'))}}
+function subs(type){if(!S.cues.length)return toast(L('لا توجد جمل','No lines'));const d=type=='srt'?',':'.';
+ const body=[...S.cues].sort((a,b)=>a.s-b.s).map((c,i)=>`${i+1}\n${stamp(c.s,d)} --> ${stamp(c.e,d)}\n${c.a}`).join('\n\n');
+ download(new Blob([(type=='vtt'?'WEBVTT\n\n':'')+body]),(S.demo?'DEMO-':'')+'subtitles.'+type)}
+async function render_(kind){if(!S.o.api)return toast(L('أضف رابط الخادم في الإعدادات','Add a server URL in Settings'));if(!S.file)return go('pick');
+ try{toast(L('جارٍ التصدير…','Exporting…'));const r=await fetch(S.o.api+'/export?kind='+kind,{method:'POST',body:form()});if(!r.ok)throw Error(r.status);download(await r.blob(),kind=='audio'?'dub.mp3':'video.mp4')}
+ catch(e){toast(L('فشل التصدير: ','Export failed: ')+e.message)}}
+render();
+</script>
+</body>
+</html>
